@@ -242,12 +242,16 @@ class MainWindow(QMainWindow):
         angle_layout.addStretch(1)
         transform_form.addRow("回転", angle_row)
 
-        self.auto_shrink_check = QCheckBox("枠がはみ出す場合に画像を自動縮小")
-        self.auto_shrink_check.setChecked(True)
-        self.auto_shrink_check.setToolTip(
-            "回転後にYOLO枠が画像外へ出る場合、枠が収まる最小限の縮小を画像・ラベルへ適用します。"
+        self.shrink_rate = QDoubleSpinBox()
+        self.shrink_rate.setRange(50.0, 100.0)
+        self.shrink_rate.setDecimals(1)
+        self.shrink_rate.setSingleStep(5.0)
+        self.shrink_rate.setValue(90.0)
+        self.shrink_rate.setSuffix("%")
+        self.shrink_rate.setToolTip(
+            "100%は等倍です。画像・ラベル・マスクを画像中央から指定率で縮小してから変換します。"
         )
-        transform_form.addRow("範囲調整", self.auto_shrink_check)
+        transform_form.addRow("縮小率", self.shrink_rate)
 
         self.hflip_check = QCheckBox("左右反転を適用")
         self.hflip_check.setChecked(True)
@@ -382,13 +386,13 @@ class MainWindow(QMainWindow):
         self.image_combo.currentIndexChanged.connect(self._update_preview)
         self.copies_spin.valueChanged.connect(self._update_counts)
         for widget in (
-            self.rotate_check, self.hflip_check, self.vflip_check, self.auto_shrink_check,
+            self.rotate_check, self.hflip_check, self.vflip_check,
             self.tighten_check, self.brightness_check,
             self.noise_check,
         ):
             widget.toggled.connect(self._update_preview)
         for widget in (
-            self.rotate_angle, self.brightness_min, self.brightness_max, self.noise_strength,
+            self.rotate_angle, self.shrink_rate, self.brightness_min, self.brightness_max, self.noise_strength,
             self.seed_spin,
         ):
             widget.valueChanged.connect(self._update_preview)
@@ -440,7 +444,7 @@ class MainWindow(QMainWindow):
             seed=self.seed_spin.value(),
             max_retries=self.retries_spin.value(),
             tighten_boxes=self.tighten_check.isChecked(),
-            auto_shrink=self.auto_shrink_check.isChecked(),
+            shrink_percent=self.shrink_rate.value(),
         )
 
     def _refresh_input_choices(self) -> None:
@@ -590,7 +594,7 @@ class MainWindow(QMainWindow):
         self.stop_button.setEnabled(busy)
         for widget in (
             self.images_picker, self.labels_picker, self.output_picker,
-            self.rotate_check, self.rotate_angle, self.hflip_check, self.vflip_check, self.auto_shrink_check,
+            self.rotate_check, self.rotate_angle, self.hflip_check, self.vflip_check, self.shrink_rate,
             self.tighten_check, self.brightness_check, self.brightness_min, self.brightness_max,
             self.noise_check, self.noise_strength, self.copies_spin, self.seed_spin, self.retries_spin,
         ):
