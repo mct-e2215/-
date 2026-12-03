@@ -283,6 +283,13 @@ class MainWindow(QMainWindow):
         brightness_layout.addStretch(1)
         transform_form.addRow("明度", brightness_row)
 
+        self.color_temperature_check = QCheckBox("電球色・昼光色をランダムに適用")
+        self.color_temperature_check.setChecked(False)
+        self.color_temperature_check.setToolTip(
+            "ONにすると、生成画像へ暖色寄りまたは青白い色味をランダムに加えます。"
+        )
+        transform_form.addRow("色温度", self.color_temperature_check)
+
         self.noise_check = QCheckBox("ノイズを追加")
         self.noise_strength = QSpinBox()
         self.noise_strength.setRange(1, 30)
@@ -387,7 +394,7 @@ class MainWindow(QMainWindow):
         self.copies_spin.valueChanged.connect(self._update_counts)
         for widget in (
             self.rotate_check, self.hflip_check, self.vflip_check,
-            self.tighten_check, self.brightness_check,
+            self.tighten_check, self.brightness_check, self.color_temperature_check,
             self.noise_check,
         ):
             widget.toggled.connect(self._update_preview)
@@ -439,6 +446,7 @@ class MainWindow(QMainWindow):
             brightness_enabled=self.brightness_check.isChecked(),
             brightness_min=float(self.brightness_min.value()),
             brightness_max=float(self.brightness_max.value()),
+            color_temperature_enabled=self.color_temperature_check.isChecked(),
             noise_enabled=self.noise_check.isChecked(),
             noise_strength=self.noise_strength.value(),
             seed=self.seed_spin.value(),
@@ -546,11 +554,17 @@ class MainWindow(QMainWindow):
                 raise InputError(f"変換プレビューを作れませんでした。{reason}")
             self.output_preview.show_image(draw_boxes(candidate.image, candidate.boxes))
             class_ids = ", ".join(str(box.class_id) for box in candidate.boxes) or "ラベルなし"
-            transform_text = ", ".join(candidate.plan.operations)
+            transform_text = ", ".join(
+                operation for operation in candidate.plan.operations if operation != "color_temp"
+            )
             if "rotate" in candidate.plan.operations:
                 transform_text += f"（{candidate.plan.angle:.1f}°）"
             if "brightness" in candidate.plan.operations:
                 transform_text += f" 明度{candidate.plan.brightness * 100:.0f}%"
+            if candidate.plan.color_temperature == "bulb":
+                transform_text += " 電球色寄り"
+            elif candidate.plan.color_temperature == "daylight":
+                transform_text += " 昼光色寄り"
             if candidate.plan.shrink_scale < 0.999:
                 transform_text += f" 縮小{candidate.plan.shrink_scale * 100:.1f}%"
             box_mode = "物体領域推定ON" if config.tighten_boxes else "入力枠を使用"
@@ -596,7 +610,8 @@ class MainWindow(QMainWindow):
             self.images_picker, self.labels_picker, self.output_picker,
             self.rotate_check, self.rotate_angle, self.hflip_check, self.vflip_check, self.shrink_rate,
             self.tighten_check, self.brightness_check, self.brightness_min, self.brightness_max,
-            self.noise_check, self.noise_strength, self.copies_spin, self.seed_spin, self.retries_spin,
+            self.color_temperature_check, self.noise_check, self.noise_strength,
+            self.copies_spin, self.seed_spin, self.retries_spin,
         ):
             widget.setEnabled(not busy)
 
