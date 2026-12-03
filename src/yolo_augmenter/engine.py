@@ -65,6 +65,7 @@ class AugmentConfig:
     brightness_enabled: bool = True
     brightness_min: float = 50.0
     brightness_max: float = 150.0
+    color_temperature_enabled: bool = False
     noise_enabled: bool = False
     noise_strength: int = 8
     seed: int = 42
@@ -82,6 +83,7 @@ class TransformPlan:
     brightness: float = 1.0
     noise_sigma: float = 0.0
     shrink_scale: float = 1.0
+    color_temperature: str | None = None
 
 
 @dataclass(frozen=True)
@@ -124,6 +126,7 @@ def validate_config(config: AugmentConfig) -> None:
         or config.hflip_enabled
         or config.vflip_enabled
         or (config.brightness_enabled and (config.brightness_min != 100.0 or config.brightness_max != 100.0))
+        or config.color_temperature_enabled
         or (config.noise_enabled and config.noise_strength > 0)
     )
     if not meaningful:
@@ -203,6 +206,8 @@ def _enabled_operations(config: AugmentConfig) -> list[str]:
         operations.append("vflip")
     if config.brightness_enabled and (config.brightness_min != 100.0 or config.brightness_max != 100.0):
         operations.append("brightness")
+    if config.color_temperature_enabled:
+        operations.append("color_temp")
     if config.noise_enabled:
         operations.append("noise")
     return operations
@@ -236,6 +241,7 @@ def sample_plan(
         # Avoid sampling the one neutral value when alternatives exist.
         if abs(brightness - 1.0) < 1e-9 and (high - low) > 1e-9:
             brightness = low if abs(low - 1.0) > 1e-9 else high
+    color_temperature = rng.choice(("bulb", "daylight")) if "color_temp" in selected else None
     return TransformPlan(
         operations=selected,
         angle=angle,
@@ -244,6 +250,7 @@ def sample_plan(
         brightness=brightness,
         noise_sigma=float(config.noise_strength) if "noise" in selected else 0.0,
         shrink_scale=config.shrink_percent / 100.0,
+        color_temperature=color_temperature,
     )
 
 
@@ -349,6 +356,18 @@ def _box_for_mask(mask: np.ndarray, class_id: int, width: int, height: int) -> Y
         (right - left) / width,
         (bottom - top) / height,
     )
+
+
+def _apply_color_temperature(image: np.ndarray, color_temperature: str) -> np.ndarray:
+    """Apply a gentle warm-bulb or cool-daylight color cast to a BGR image."""
+    gains = {
+        "bulb": (0.88, 1.0, 1.12),
+        "daylight": (1.12, 1.0, 0.88),
+    }.get(color_temperature)
+    if gains is None:
+        raise InputError(f"未対応の色温度設定です: {color_temperature}")
+    gain_array = np.asarray(gains, dtype=np.float32).reshape(1, 1, 3)
+    return np.clip(image.astype(np.float32) * gain_array, 0.0, 255.0).astype(np.uint8)
 
 
 def boxes_from_masks(
@@ -481,6 +500,8 @@ def apply_plan(
         output = image.copy()
     if "brightness" in plan.operations:
         output = np.clip(output.astype(np.float32) * plan.brightness, 0.0, 255.0).astype(np.uint8)
+    if plan.color_temperature is not None:
+        output = _apply_color_temperature(output, plan.color_temperature)
     if "noise" in plan.operations and plan.noise_sigma > 0.0:
         noise_seed = rng.getrandbits(64)
         generator = np.random.default_rng(noise_seed)
