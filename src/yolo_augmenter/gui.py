@@ -242,6 +242,13 @@ class MainWindow(QMainWindow):
         angle_layout.addStretch(1)
         transform_form.addRow("回転", angle_row)
 
+        self.auto_shrink_check = QCheckBox("枠がはみ出す場合に画像を自動縮小")
+        self.auto_shrink_check.setChecked(True)
+        self.auto_shrink_check.setToolTip(
+            "回転後にYOLO枠が画像外へ出る場合、枠が収まる最小限の縮小を画像・ラベルへ適用します。"
+        )
+        transform_form.addRow("範囲調整", self.auto_shrink_check)
+
         self.hflip_check = QCheckBox("左右反転を適用")
         self.hflip_check.setChecked(True)
         transform_form.addRow("左右反転", self.hflip_check)
@@ -375,7 +382,8 @@ class MainWindow(QMainWindow):
         self.image_combo.currentIndexChanged.connect(self._update_preview)
         self.copies_spin.valueChanged.connect(self._update_counts)
         for widget in (
-            self.rotate_check, self.hflip_check, self.vflip_check, self.tighten_check, self.brightness_check,
+            self.rotate_check, self.hflip_check, self.vflip_check, self.auto_shrink_check,
+            self.tighten_check, self.brightness_check,
             self.noise_check,
         ):
             widget.toggled.connect(self._update_preview)
@@ -432,6 +440,7 @@ class MainWindow(QMainWindow):
             seed=self.seed_spin.value(),
             max_retries=self.retries_spin.value(),
             tighten_boxes=self.tighten_check.isChecked(),
+            auto_shrink=self.auto_shrink_check.isChecked(),
         )
 
     def _refresh_input_choices(self) -> None:
@@ -538,6 +547,8 @@ class MainWindow(QMainWindow):
                 transform_text += f"（{candidate.plan.angle:.1f}°）"
             if "brightness" in candidate.plan.operations:
                 transform_text += f" 明度{candidate.plan.brightness * 100:.0f}%"
+            if candidate.plan.shrink_scale < 0.999:
+                transform_text += f" 縮小{candidate.plan.shrink_scale * 100:.1f}%"
             box_mode = "物体領域推定ON" if config.tighten_boxes else "入力枠を使用"
             self.preview_info.setText(
                 f"変換: {transform_text}　|　枠: {box_mode}　|　物体数: {len(candidate.boxes)}　|　クラスID: {class_ids}"
@@ -579,7 +590,7 @@ class MainWindow(QMainWindow):
         self.stop_button.setEnabled(busy)
         for widget in (
             self.images_picker, self.labels_picker, self.output_picker,
-            self.rotate_check, self.rotate_angle, self.hflip_check, self.vflip_check,
+            self.rotate_check, self.rotate_angle, self.hflip_check, self.vflip_check, self.auto_shrink_check,
             self.tighten_check, self.brightness_check, self.brightness_min, self.brightness_max,
             self.noise_check, self.noise_strength, self.copies_spin, self.seed_spin, self.retries_spin,
         ):
