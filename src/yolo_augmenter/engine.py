@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 import os
 from pathlib import Path
@@ -70,6 +70,7 @@ class AugmentConfig:
     seed: int = 42
     max_retries: int = 50
     tighten_boxes: bool = False
+    auto_shrink: bool = False
 
 
 @dataclass(frozen=True)
@@ -80,6 +81,8 @@ class TransformPlan:
     vflip: bool = False
     brightness: float = 1.0
     noise_sigma: float = 0.0
+    auto_shrink: bool = False
+    shrink_scale: float = 1.0
 
 
 @dataclass(frozen=True)
@@ -239,12 +242,25 @@ def sample_plan(
         vflip="vflip" in selected,
         brightness=brightness,
         noise_sigma=float(config.noise_strength) if "noise" in selected else 0.0,
+        auto_shrink=config.auto_shrink,
     )
 
 
 def affine_for_plan(plan: TransformPlan, width: int = CANVAS_SIZE, height: int = CANVAS_SIZE) -> np.ndarray:
     """Build the exact source-to-destination matrix used for pixels and boxes."""
     matrix = np.eye(3, dtype=np.float64)
+    if plan.shrink_scale < 1.0:
+        cx, cy = (width - 1) / 2.0, (height - 1) / 2.0
+        scale = plan.shrink_scale
+        shrink = np.array(
+            [
+                [scale, 0.0, (1.0 - scale) * cx],
+                [0.0, scale, (1.0 - scale) * cy],
+                [0.0, 0.0, 1.0],
+            ],
+            dtype=np.float64,
+        )
+        matrix = shrink @ matrix
     if "rotate" in plan.operations:
         radians = math.radians(plan.angle)
         cosine, sine = math.cos(radians), math.sin(radians)
@@ -317,6 +333,38 @@ def transform_boxes(
             )
         )
     return tuple(transformed)
+
+
+def _plan_fitting_boxes(
+    boxes: tuple[YoloBox, ...],
+    plan: TransformPlan,
+    width: int,
+    height: int,
+) -> TransformPlan:
+    """Shrink about the canvas center only as much as needed to fit every box."""
+    if not plan.auto_shrink or not boxes:
+        return plan
+
+    def fits(scale: float) -> bool:
+        candidate_plan = replace(plan, shrink_scale=scale)
+        try:
+            transform_boxes(boxes, affine_for_plan(candidate_plan, width, height), width, height)
+        except CandidateRejected:
+            return False
+        return True
+
+    if fits(plan.shrink_scale):
+        return plan
+    low, high = 0.01, plan.shrink_scale
+    if not fits(low):
+        raise CandidateRejected("自動縮小してもボックスを画像内に収められません。")
+    for _ in range(32):
+        middle = (low + high) / 2.0
+        if fits(middle):
+            low = middle
+        else:
+            high = middle
+    return replace(plan, shrink_scale=low * 0.99)
 
 
 def _box_for_mask(mask: np.ndarray, class_id: int, width: int, height: int) -> YoloBox:
@@ -432,8 +480,9 @@ def apply_plan(
         starting_boxes = boxes_from_masks(object_masks, boxes, width, height)
     else:
         starting_boxes = boxes
-    geometry_changed = "rotate" in plan.operations or plan.hflip or plan.vflip
+    geometry_changed = "rotate" in plan.operations or plan.hflip or plan.vflip or plan.shrink_scale < 1.0
     if geometry_changed:
+        plan = _plan_fitting_boxes(starting_boxes, plan, width, height)
         matrix = affine_for_plan(plan, width, height)
         # Validate the tight source boxes before warping; this rejects any cropped object.
         transform_boxes(starting_boxes, matrix, width, height)
